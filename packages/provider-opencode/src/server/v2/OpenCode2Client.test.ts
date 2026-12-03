@@ -9,6 +9,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { describe } from "vite-plus/test";
 
@@ -164,6 +165,145 @@ describe("OpenCode2Client message history", () => {
       assert.strictEqual(error._tag, "ClientError");
       assert.isTrue(Schema.isSchemaError(error.cause));
       assert.include(String(error.cause), field);
+    }),
+  );
+});
+
+const usageApi = (respond: (request: HttpClientRequest.HttpClientRequest) => Response) =>
+  Effect.gen(function* () {
+    const opencode = yield* OpenCode2Client.make.pipe(
+      Effect.provideService(
+        HttpClient.HttpClient,
+        HttpClient.make((request) =>
+          Effect.succeed(HttpClientResponse.fromWeb(request, respond(request))),
+        ),
+      ),
+    );
+    return yield* opencode.connect({
+      baseUrl: "https://remote.example/prefix",
+      password: "secret",
+    });
+  });
+
+const usageBody = (go: unknown) => ({
+  location: { directory: "/remote/project" },
+  data: {
+    workspace: {
+      id: "wrk_1",
+      name: "Default",
+      usageURL: "https://opencode.ai/console/wrk_1/activity/overview",
+    },
+    ...(go === undefined ? {} : { go }),
+    budgets: [],
+  },
+});
+
+describe("OpenCode2Client usage limits", () => {
+  it.effect("reads Go usage from the connected workspace", () =>
+    Effect.gen(function* () {
+      const seen: Array<{
+        url: string;
+        authorization: string | undefined;
+        params: Array<readonly [string, string]>;
+      }> = [];
+      const api = yield* usageApi((request) => {
+        seen.push({
+          url: request.url,
+          authorization: request.headers.authorization,
+          params: Array.from(request.urlParams, ([key, value]) => [key, String(value)] as const),
+        });
+        return Response.json(
+          usageBody({
+            rolling: { percent: 23, limited: false, resetsAt: 1793491200000 },
+            weekly: { percent: 99, limited: true, resetsAt: 1793491200000 },
+            monthly: { percent: 150, limited: false, resetsAt: 1793491200000 },
+          }),
+        );
+      });
+      const limits = yield* api.usageLimits("/remote/project");
+      assert.deepStrictEqual(seen, [
+        {
+          url: "https://remote.example/prefix/api/experimental/usage/limits",
+          authorization: utf8Basic("secret"),
+          params: [["location[directory]", "/remote/project"]],
+        },
+      ]);
+      assert.strictEqual(limits?.unavailable, undefined);
+      assert.deepStrictEqual(
+        limits?.windows.map(({ id, kind, usedPercent, windowDurationMins }) => ({
+          id,
+          kind,
+          usedPercent,
+          windowDurationMins,
+        })),
+        [
+          { id: "go_rolling", kind: "session", usedPercent: 23, windowDurationMins: 300 },
+          { id: "go_weekly", kind: "weekly", usedPercent: 100, windowDurationMins: 10080 },
+          { id: "go_monthly", kind: "monthly", usedPercent: 100, windowDurationMins: undefined },
+        ],
+      );
+      assert.deepStrictEqual(limits?.externalUsage, {
+        label: "Default",
+        url: "https://opencode.ai/console/wrk_1/activity/overview",
+      });
+    }),
+  );
+
+  it.effect("distinguishes missing endpoints, signed out, and failed probes", () =>
+    Effect.gen(function* () {
+      for (const [status, body, reason] of [
+        [404, {}, undefined],
+        [405, {}, undefined],
+        [200, { location: { directory: "/remote" }, data: null }, "unsupported"],
+        [200, usageBody(undefined), "unsupported"],
+        [503, {}, "probeFailed"],
+        [401, {}, "probeFailed"],
+        [200, { data: { workspace: {} } }, "probeFailed"],
+      ] as const) {
+        const api = yield* usageApi(() => Response.json(body, { status }));
+        const result = yield* api.usageLimits("/remote");
+        if (reason === undefined) assert.strictEqual(result, undefined);
+        else assert.strictEqual(result?.unavailable?.reason, reason);
+      }
+    }),
+  );
+
+  it.effect("treats an older server's HTML fallback as a missing endpoint", () =>
+    Effect.gen(function* () {
+      const api = yield* usageApi(
+        () =>
+          new Response("<!doctype html><title>OpenCode</title>", {
+            headers: { "content-type": "text/html; charset=utf-8" },
+          }),
+      );
+      assert.strictEqual(yield* api.usageLimits("/remote"), undefined);
+    }),
+  );
+
+  it.effect("rejects non-HTTP workspace usage links", () =>
+    Effect.gen(function* () {
+      for (const url of [
+        "not a URL",
+        "javascript:alert(1)",
+        "custom-app://usage",
+        "file:///tmp/x",
+      ]) {
+        const api = yield* usageApi(() =>
+          Response.json({
+            ...usageBody({
+              rolling: { percent: 1, limited: false, resetsAt: 1793491200000 },
+              weekly: { percent: 1, limited: false, resetsAt: 1793491200000 },
+              monthly: { percent: 1, limited: false, resetsAt: 1793491200000 },
+            }),
+            data: {
+              ...usageBody(undefined).data,
+              workspace: { id: "wrk_1", name: "Default", usageURL: url },
+            },
+          }),
+        );
+        const limits = yield* api.usageLimits("/remote");
+        assert.strictEqual(limits?.externalUsage, undefined);
+      }
     }),
   );
 });

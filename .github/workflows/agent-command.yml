@@ -1,5 +1,5 @@
 name: agent-command
-run-name: "ci: ${{ github.event.client_payload.label || inputs.label }}"
+run-name: "ci: ${{ inputs.label }}"
 
 on:
   workflow_dispatch:
@@ -14,7 +14,7 @@ on:
         default: adhoc
         type: string
       deps:
-        description: "Dependency install mode: auto, install, none"
+        description: "Dependency install mode: auto or none"
         required: false
         default: auto
         type: string
@@ -23,35 +23,66 @@ on:
         required: false
         default: 30
         type: number
-  # workflow_dispatch is refused on this repository with a misleading
-  # "Actions has been disabled" 422, while repository_dispatch works. The ci
-  # tool falls back to this event and passes the same inputs, plus the ref of
-  # the ci-agent-* tag that carries the packaged working tree.
-  repository_dispatch:
-    types: [agent-command]
+      artifact:
+        description: "File or glob on the runner to upload as the run artifact"
+        required: false
+        default: ""
+        type: string
+      snapshot:
+        description: "Snapshot tag to check out. Empty means the ref of the run"
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: agent-command-${{ github.ref }}
+  group: agent-command-${{ inputs.snapshot || github.ref }}
   cancel-in-progress: false
 
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 360
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.snapshot || github.ref }}
           fetch-depth: 1
-          ref: ${{ github.event.client_payload.ref || github.ref }}
+          persist-credentials: false
 
-      - name: Setup Vite+
-        uses: ./.github/actions/setup-ci-deps
-        with:
-          install: "false"
+      - name: Mask secrets
+        shell: bash
+        run: |
+          set -uo pipefail
+          mask() {
+            if [ -n "$1" ]; then printf '::add-mask::%s\n' "$1"; fi
+          }
+          shopt -s globstar nullglob
+          for f in .env .env.* **/.env **/.env.*; do
+            if [ ! -f "$f" ]; then continue; fi
+            case "$f" in *.example|*.sample|*.template) continue ;; esac
+            while IFS= read -r line || [ -n "$line" ]; do
+              line="${line%$'\r'}"
+              case "$line" in '#'*) continue ;; esac
+              case "$line" in *=*) ;; *) continue ;; esac
+              k="${line%%=*}"
+              v="${line#*=}"
+              v="${v%\"}"; v="${v#\"}"
+              v="${v%\'}"; v="${v#\'}"
+              case "${k^^}" in
+                *PASS*|*SECRET*|*TOKEN*|*KEY*|*CREDENTIAL*|*AUTH*)
+                  if [ "${#v}" -ge 8 ]; then mask "$v"; fi
+                  ;;
+              esac
+              case "$v" in
+                *://*:*@*) mask "$v" ;;
+              esac
+            done < "$f"
+          done
+          (grep -rhoIE '(gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{22,}|sk-ant-[A-Za-z0-9_-]{20,}|sk-proj-[A-Za-z0-9_-]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35})' . --exclude-dir=.git --exclude-dir=node_modules 2>/dev/null || true) | sort -u | while IFS= read -r v; do mask "$v"; done
 
       - name: Detect package manager
         id: pm
@@ -83,8 +114,8 @@ jobs:
           version=""
           if [ -f .nvmrc ]; then version=$(tr -d ' \t\n\r' < .nvmrc); fi
           if [ -z "$version" ] && [ -f package.json ]; then
-            version=$(node -e "const p=require('./package.json');process.stdout.write(p.engines&&p.engines.node||'')" 2>/dev/null || true)
-            version=$(printf '%s' "$version" | sed 's/[^0-9.]//g')
+            raw=$(node -e "const p=require('./package.json');process.stdout.write(p.engines&&p.engines.node||'')" 2>/dev/null || true)
+            version=$(printf '%s' "$raw" | grep -oE '[0-9]+(\.[0-9]+){0,2}' | head -1 || true)
           fi
           if [ -z "$version" ]; then version="22"; fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -109,7 +140,7 @@ jobs:
       - name: Set up node with pnpm cache
         if: steps.pm.outputs.name == 'pnpm'
         continue-on-error: true
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ steps.node.outputs.version }}
           cache: pnpm
@@ -117,51 +148,50 @@ jobs:
       - name: Set up node with npm cache
         if: steps.pm.outputs.name == 'npm'
         continue-on-error: true
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ steps.node.outputs.version }}
           cache: npm
 
       - name: Set up node
         if: steps.pm.outputs.name != 'pnpm' && steps.pm.outputs.name != 'npm'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ steps.node.outputs.version }}
 
       - name: Set up bun
         if: steps.pm.outputs.name == 'bun'
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: latest
 
       - name: Cache bun packages
         if: steps.pm.outputs.name == 'bun'
-        uses: actions/cache@v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
           key: ${{ runner.os }}-bun-${{ hashFiles(steps.pm.outputs.lock) }}
           restore-keys: ${{ runner.os }}-bun-
 
       - name: Install dependencies
-        if: (github.event.client_payload.deps || inputs.deps) != 'none'
+        if: inputs.deps != 'none'
         shell: bash
-        continue-on-error: true
         run: |
           set -uo pipefail
           name="${{ steps.pm.outputs.name }}"
           case "$name" in
-            pnpm) pnpm install --frozen-lockfile ;;
-            bun) bun install --frozen-lockfile ;;
-            yarn) yarn install --frozen-lockfile ;;
-            npm) npm ci || npm install ;;
+            pnpm) if [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile; else pnpm install; fi ;;
+            bun) if [ -f bun.lock ] || [ -f bun.lockb ]; then bun install --frozen-lockfile; else bun install; fi ;;
+            yarn) if [ -f .yarnrc.yml ]; then yarn install --immutable; elif [ -f yarn.lock ]; then yarn install --frozen-lockfile; else yarn install; fi ;;
+            npm) if [ -f package-lock.json ]; then npm ci; else npm install; fi ;;
             none) echo "no package manager detected" ;;
           esac
 
       - name: Run agent command
         shell: bash
         env:
-          CMD_B64: ${{ github.event.client_payload.cmd_b64 || inputs.cmd_b64 }}
-          CMD_TIMEOUT: ${{ github.event.client_payload.timeout || inputs.timeout }}
+          CMD_B64: ${{ inputs.cmd_b64 }}
+          CMD_TIMEOUT: ${{ inputs.timeout }}
         run: |
           set +e
           CMD=$(printf '%s' "$CMD_B64" | base64 -d)
@@ -178,6 +208,7 @@ jobs:
           timeout --signal=TERM --kill-after=30 "$LIMIT_SECONDS" bash -c "$CMD" 2>&1
           CODE=$?
           echo "$END"
+          echo "<<<CI_EXIT_${CODE}>>>"
           {
             echo "### Agent command"
             echo
@@ -195,3 +226,12 @@ jobs:
             echo "command failed with exit code $CODE"
             exit "$CODE"
           fi
+
+      - name: Upload artifact
+        if: ${{ !cancelled() && inputs.artifact != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-artifact
+          path: ${{ inputs.artifact }}
+          if-no-files-found: error
+          retention-days: 7

@@ -74,7 +74,7 @@ const hostSettingsSchemas = new Map(
 );
 
 /** Every secret provider reference held in any host kind's credential fields. */
-export function collectSourceControlHostSecretReferences(
+function collectSourceControlHostSecretReferences(
   hosts: SourceControlHostsSettings,
 ): ReadonlyArray<SecretReference> {
   return [...hostSettingsSchemas].flatMap(([kind, schema]) =>
@@ -118,7 +118,12 @@ export const invalidateSettingsSecrets = Effect.fn("SettingsSecrets.invalidate")
   settings: Effect.Effect<
     Pick<
       ServerSettings,
-      "sourceControlHosts" | "usageLimitSources" | "easDeviceHosts" | "simlockDeviceHosts"
+      | "sourceControlHosts"
+      | "usageLimitSources"
+      | "textGenerators"
+      | "easDeviceHosts"
+      | "simlockDeviceHosts"
+      | "cloudSpeechCredentials"
     >,
     E
   >,
@@ -127,7 +132,11 @@ export const invalidateSettingsSecrets = Effect.fn("SettingsSecrets.invalidate")
     Effect.map((current) => [
       ...collectSourceControlHostSecretReferences(current.sourceControlHosts),
       ...collectUsageLimitSecretReferences(current.usageLimitSources),
+      ...Object.values(current.textGenerators).flatMap(({ apiKey }) =>
+        isSecretReference(apiKey) ? [apiKey] : [],
+      ),
       ...collectDeviceHostSecretReferences(current),
+      ...Object.values(current.cloudSpeechCredentials).filter(isSecretReference),
     ]),
     Effect.orElseSucceed(() => undefined),
   );

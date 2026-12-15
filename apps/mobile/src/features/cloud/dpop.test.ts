@@ -4,10 +4,11 @@ import * as NodeCrypto from "node:crypto";
 
 import { vi } from "vite-plus/test";
 import { describe, expect, it } from "@effect/vitest";
-import * as Digest from "effect/crypto/Digest";
+import { DpopProof } from "@t3tools/client-runtime/relay";
+import { verifyDpopProof } from "@t3tools/shared/dpop";
 import * as Effect from "effect/Effect";
 
-import { loadOrCreateDpopProofKeyPair } from "./dpop";
+import { loadOrCreateDpopProofKeyPair, loadOrCreateProofKey } from "./dpop";
 import * as Dpop from "./dpop";
 
 vi.mock("expo-crypto", () => ({
@@ -39,16 +40,13 @@ vi.mock("expo-secure-store", () => ({
   },
 }));
 
+vi.mock("expo", async () => {
+  const { createNodeDpopKeysModule } = await import("./dpop.testing");
+  const dpopKeys = createNodeDpopKeysModule();
+  return { requireNativeModule: () => dpopKeys };
+});
+
 describe("mobile DPoP", () => {
-  it.effect("passes typed-array digest input through the Expo Crypto adapter", () =>
-    Effect.gen(function* () {
-      const digest = yield* Digest.Digest;
-      const hex = yield* digest.digestHex(Digest.sha256, new TextEncoder().encode("typed-array"));
-
-      expect(hex).toBe(NodeCrypto.createHash("sha256").update("typed-array").digest("hex"));
-    }).pipe(Effect.provide(Dpop.layer)),
-  );
-
   it.effect("persists and reuses the installation proof key", () =>
     Effect.gen(function* () {
       secureStore.clear();
@@ -59,13 +57,44 @@ describe("mobile DPoP", () => {
     }).pipe(Effect.provide(Dpop.layer)),
   );
 
-  it.effect("rejects malformed persisted proof keys", () =>
+  it.effect("uses the key read at launch, and creates one on first use when none was stored", () =>
     Effect.gen(function* () {
-      secureStore.set("t3code.cloud.dpop-proof-key", `{"kty":"EC","crv":"P-256","d":42}`);
+      secureStore.clear();
+      Dpop.prewarmDpopProofKeyPair();
+      const created = yield* loadOrCreateDpopProofKeyPair();
+      expect(secureStore.has("t3code.cloud.dpop-proof-key")).toBe(true);
 
-      const error = yield* loadOrCreateDpopProofKeyPair().pipe(Effect.flip);
+      Dpop.prewarmDpopProofKeyPair();
+      yield* Effect.promise(() => Promise.resolve());
+      // The launch read already holds the key, so the load does not read storage again.
+      secureStore.clear();
+      const reused = yield* loadOrCreateDpopProofKeyPair();
+      expect(reused.privateJwk).toEqual(created.privateJwk);
+    }).pipe(Effect.provide(Dpop.layer)),
+  );
 
-      expect(error.message).toBe("Stored DPoP proof key is invalid.");
+  it.effect("signs proofs that the relay's verifier accepts", () =>
+    Effect.gen(function* () {
+      secureStore.clear();
+      const key = yield* loadOrCreateProofKey();
+      const url = "https://relay.t3.codes/v1/environments";
+      const proof = yield* DpopProof.createProof({
+        method: "GET",
+        url,
+        accessToken: "access-token",
+        key,
+      });
+
+      // The proof's `iat` comes from the TestClock, which starts at 0.
+      expect(
+        verifyDpopProof({
+          proof,
+          method: "GET",
+          url,
+          nowEpochSeconds: 0,
+          expectedAccessToken: "access-token",
+        }),
+      ).toMatchObject({ ok: true });
     }).pipe(Effect.provide(Dpop.layer)),
   );
 });

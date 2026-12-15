@@ -58,17 +58,79 @@ describe("claudeResetCreditsToContract", () => {
       NOW,
     );
     expect(
-      credits?.options?.map(({ creditId, label, availableCount }) => [
+      credits?.options?.map(({ creditId, label, availableCount, expiresAt }) => [
         creditId,
         label,
         availableCount,
+        expiresAt,
       ]),
     ).toEqual([
-      ["session_a", "5-hour reset", 1],
-      ["weekly_a", "Weekly reset", 1],
-      ["fable_a", "Fable reset", 2],
+      ["session_a", "5-hour reset", 1, undefined],
+      ["weekly_a", "Weekly reset", 1, "2026-12-10T22:00:00.000Z"],
+      ["fable_a", "Fable reset", 1, "2027-03-09T07:59:00.000Z"],
+      ["fable_b", "Fable reset", 1, undefined],
     ]);
-    expect(credits).toMatchObject({ availableCount: 4, nextCreditId: "weekly_a" });
+    expect(credits).toMatchObject({
+      availableCount: 4,
+      nextCreditId: "weekly_a",
+      nextExpiresAt: "2026-12-10T22:00:00.000Z",
+    });
+  });
+
+  it("combines same-kind grants only when their expiry matches", () => {
+    const credits = ClaudeResetCredits.claudeResetCreditsToContract(
+      {
+        eligible: true,
+        next_grant_id: "weekly_b",
+        grants: [
+          grant({
+            id: "weekly_a",
+            type: "weekly",
+            clears: ["seven_day"],
+            ends_at: "2027-01-01T00:00:00Z",
+          }),
+          grant({
+            id: "weekly_b",
+            type: "weekly",
+            clears: ["seven_day"],
+            ends_at: "2027-01-01T00:00:00Z",
+          }),
+        ],
+      },
+      NOW,
+    );
+    expect(credits).toMatchObject({
+      availableCount: 2,
+      nextCreditId: "weekly_b",
+      nextExpiresAt: "2027-01-01T00:00:00.000Z",
+      options: [
+        {
+          creditId: "weekly_b",
+          label: "Weekly reset",
+          availableCount: 2,
+          expiresAt: "2027-01-01T00:00:00.000Z",
+        },
+      ],
+    });
+  });
+
+  it("ignores grants that expired before the probe", () => {
+    const credits = ClaudeResetCredits.claudeResetCreditsToContract(
+      {
+        eligible: true,
+        next_grant_id: "expired",
+        grants: [
+          grant({ id: "expired", type: "full", ends_at: "2026-09-22T11:00:00Z" }),
+          grant({ id: "live", type: "session" }),
+        ],
+      },
+      NOW,
+    );
+    expect(credits).toMatchObject({
+      availableCount: 1,
+      nextCreditId: "live",
+      options: [{ creditId: "live", label: "5-hour reset", availableCount: 1 }],
+    });
   });
 });
 

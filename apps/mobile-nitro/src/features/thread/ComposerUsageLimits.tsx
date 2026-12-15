@@ -29,6 +29,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { paceTickFraction, resetLabels } from "../usage/limitLabels.ts";
 import { ResetCredits } from "../usage/UsageAccountScreen.tsx";
+import { useNowMinuteMs } from "../usage/UsageLimits.tsx";
 import { useProviderColors } from "../usage/usageColors.ts";
 import { usageProviderKind } from "../usage/usageProviders.ts";
 
@@ -52,6 +53,8 @@ export function ComposerUsageLimits(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
+  const minuteNow = useNowMinuteMs();
+  const now = Math.max(props.openedAt, minuteNow);
   const picks = useThreadPicks(props.threadRef);
   const report =
     picks.selection && picks.config
@@ -59,11 +62,11 @@ export function ComposerUsageLimits(props: {
           picks.selection.instanceId,
           picks.config.providers,
           picks.config.usageLimitSources ?? [],
-          props.openedAt,
+          now,
           picks.selection.model,
         )
       : null;
-  const now = report ? Date.parse(report.createdAt) : props.openedAt;
+  const reportNow = report ? Date.parse(report.createdAt) : now;
   const close = (
     <Pressable onPress={props.onClose} layout={{ padding: 4 }}>
       <Icon name="xmark" size={14} color={theme.muted} />
@@ -109,7 +112,7 @@ export function ComposerUsageLimits(props: {
               key={account.id}
               account={account}
               environmentId={props.threadRef.environmentId}
-              now={now}
+              now={reportNow}
               trailing={index === 0 ? close : null}
             />
           ))}
@@ -186,7 +189,9 @@ function AccountLimits(props: {
       {account.limits.externalUsage ? (
         <OpenLink url={account.limits.externalUsage.url} label={m(msg("Manage usage"))} />
       ) : null}
-      {resetCreditInput && account.limits.resetCredits ? (
+      {resetCreditInput &&
+      account.limits.resetCredits &&
+      account.limits.resetCredits.availableCount > 0 ? (
         <ResetCredits
           environmentId={props.environmentId}
           input={resetCreditInput}

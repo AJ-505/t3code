@@ -146,34 +146,50 @@ export function claudeResetCreditsToContract(
     const at = grant?.ends_at ? DateTime.make(grant.ends_at) : Option.none();
     return Option.isSome(at) ? DateTime.formatIso(at.value) : undefined;
   };
-  const byKind = new Map<ResetKind, Array<typeof Grant.Type>>();
-  for (const grant of live) {
-    if (grant.resets_left === 0) continue;
+  const usable = live.filter((grant) => grant.resets_left > 0);
+  const byKind = new Map<ResetKind, Map<string, Array<typeof Grant.Type>>>();
+  for (const grant of usable) {
     const kind = grantKind(grant);
-    byKind.set(kind, [...(byKind.get(kind) ?? []), grant]);
+    const expiry = expiresAt(grant) ?? "";
+    const buckets = byKind.get(kind) ?? new Map<string, Array<typeof Grant.Type>>();
+    buckets.set(expiry, [...(buckets.get(expiry) ?? []), grant]);
+    byKind.set(kind, buckets);
   }
   const options = (Object.keys(RESET_KINDS) as Array<ResetKind>).flatMap(
     (kind): Array<ServerProviderResetCreditOption> => {
-      const grants = byKind.get(kind);
-      const target = grants?.[0];
-      if (!grants || !target) return [];
-      const optionExpiresAt = expiresAt(target);
-      return [
-        {
+      const buckets = byKind.get(kind);
+      if (!buckets) return [];
+      const ordered = [...buckets].sort(([left], [right]) => {
+        if (left === right) return 0;
+        if (left === "") return 1;
+        if (right === "") return -1;
+        return left.localeCompare(right);
+      });
+      return ordered.map(([expiry, grants]) => {
+        const target = grants.find((grant) => grant.id === next?.id) ?? grants[0]!;
+        return {
           creditId: target.id,
           ...RESET_KINDS[kind],
           availableCount: grants.reduce((sum, grant) => sum + grant.resets_left, 0),
-          ...(optionExpiresAt ? { expiresAt: optionExpiresAt } : {}),
-        },
-      ];
+          ...(expiry ? { expiresAt: expiry } : {}),
+        };
+      });
     },
   );
-  const nextExpiresAt = expiresAt(next);
+  const nextGrant =
+    next && next.resets_left > 0
+      ? next
+      : [...usable].sort((left, right) => {
+          const leftAt = left.ends_at ? Date.parse(left.ends_at) : Infinity;
+          const rightAt = right.ends_at ? Date.parse(right.ends_at) : Infinity;
+          return leftAt - rightAt;
+        })[0];
+  const nextExpiresAt = expiresAt(nextGrant);
   return {
-    availableCount: next ? live.reduce((sum, grant) => sum + grant.resets_left, 0) : 0,
+    availableCount: usable.reduce((sum, grant) => sum + grant.resets_left, 0),
     ...(nextExpiresAt ? { nextExpiresAt } : {}),
-    ...(next ? { nextCreditId: next.id } : {}),
-    ...(next ? { options } : {}),
+    ...(nextGrant ? { nextCreditId: nextGrant.id } : {}),
+    ...(options.length > 0 ? { options } : {}),
   };
 }
 

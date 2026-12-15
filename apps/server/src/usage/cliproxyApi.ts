@@ -327,6 +327,16 @@ const CODEX_HUB: HubProvider = {
               : { windowDurationMins: window.limit_window_seconds / 60 }),
           }
         : null;
+    const groups: Array<{ availableCount: number; expiresAt: string; creditId: string }> = [];
+    for (const credit of available ?? []) {
+      const expiresAt = DateTime.formatIso(DateTime.makeUnsafe(Date.parse(credit.expires_at)));
+      const last = groups.at(-1);
+      if (last?.expiresAt === expiresAt) {
+        last.availableCount += 1;
+      } else {
+        groups.push({ availableCount: 1, expiresAt, creditId: credit.id });
+      }
+    }
     const next = available?.[0];
     const planType =
       usage.plan_type ?? account.id_token?.plan_type ?? account.id_token?.chatgpt_plan_type;
@@ -349,9 +359,12 @@ const CODEX_HUB: HubProvider = {
                 ...(next
                   ? {
                       nextCreditId: next.id,
-                      nextExpiresAt: DateTime.formatIso(DateTime.makeUnsafe(next.expires_at)),
+                      nextExpiresAt: DateTime.formatIso(
+                        DateTime.makeUnsafe(Date.parse(next.expires_at)),
+                      ),
                     }
                   : {}),
+                ...(groups.length > 0 ? { groups } : {}),
               },
             }
           : {}),

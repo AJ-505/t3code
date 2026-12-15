@@ -13,6 +13,32 @@ import {
 const checkedAt = "2026-07-18T10:00:00.000Z";
 
 describe("codexRateLimitsToLimits", () => {
+  it("groups reset credits by exact expiry and keeps never-expiring credits", () => {
+    const limits = codexRateLimitsToLimits({
+      checkedAt,
+      snapshot: {},
+      resetCredits: {
+        availableCount: 4,
+        credits: [
+          { status: "available", expiresAt: 1_800_000_000 },
+          { status: "available", expiresAt: 1_800_000_000 },
+          { status: "available", expiresAt: 1_840_000_000 },
+          { status: "available", expiresAt: null },
+          { status: "redeemed", expiresAt: 1_900_000_000 },
+        ],
+      },
+    });
+    expect(limits.resetCredits).toEqual({
+      availableCount: 4,
+      nextExpiresAt: "2027-01-15T08:00:00.000Z",
+      groups: [
+        { availableCount: 2, expiresAt: "2027-01-15T08:00:00.000Z" },
+        { availableCount: 1, expiresAt: "2028-04-22T07:06:40.000Z" },
+        { availableCount: 1 },
+      ],
+    });
+  });
+
   it("keeps a seat-based workspace with a zero credit cap usable while its plan windows have room", () => {
     const usageLimits = codexRateLimitsToLimits({
       checkedAt,
@@ -206,6 +232,54 @@ describe("mergeCodexRateLimits", () => {
 });
 
 import { codexUsageLimitResetAt } from "./codexUsageLimits.ts";
+
+describe("codex reset credit groups", () => {
+  it("groups available reset credits by expiry", () => {
+    const earliest = Date.parse("2027-01-15T08:00:00.000Z") / 1000;
+    const later = Date.parse("2028-04-22T07:06:40.000Z") / 1000;
+    const limits = codexRateLimitsToLimits({
+      checkedAt,
+      snapshot: {},
+      resetCredits: {
+        availableCount: 4,
+        credits: [
+          { status: "available", expiresAt: earliest },
+          { status: "available", expiresAt: earliest },
+          { status: "available", expiresAt: later },
+          { status: "available", expiresAt: null },
+          { status: "redeemed", expiresAt: earliest },
+        ],
+      },
+    });
+    expect(limits.resetCredits).toEqual({
+      availableCount: 4,
+      nextExpiresAt: "2027-01-15T08:00:00.000Z",
+      groups: [
+        { availableCount: 2, expiresAt: "2027-01-15T08:00:00.000Z" },
+        { availableCount: 1, expiresAt: "2028-04-22T07:06:40.000Z" },
+        { availableCount: 1 },
+      ],
+    });
+  });
+
+  it("keeps the reported count when Codex caps the credit list", () => {
+    const limits = codexRateLimitsToLimits({
+      checkedAt,
+      snapshot: {},
+      resetCredits: {
+        availableCount: 5,
+        credits: [
+          { status: "available", expiresAt: 1_800_000_000 },
+          { status: "available", expiresAt: 1_840_000_000 },
+        ],
+      },
+    });
+    expect(limits.resetCredits).toEqual({
+      availableCount: 5,
+      nextExpiresAt: "2027-01-15T08:00:00.000Z",
+    });
+  });
+});
 
 describe("codexUsageLimitResetAt", () => {
   it("waits for every exhausted window and never invents an unknown reset", () => {

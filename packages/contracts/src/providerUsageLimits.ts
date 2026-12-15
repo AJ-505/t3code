@@ -33,6 +33,13 @@ export const ServerProviderResetCreditOption = Schema.Struct({
 });
 export type ServerProviderResetCreditOption = typeof ServerProviderResetCreditOption.Type;
 
+export const ServerProviderResetCreditGroup = Schema.Struct({
+  availableCount: NonNegativeInt,
+  expiresAt: Schema.optional(IsoDateTime),
+  creditId: Schema.optional(TrimmedNonEmptyString),
+});
+export type ServerProviderResetCreditGroup = typeof ServerProviderResetCreditGroup.Type;
+
 export const ServerProviderResetCredits = Schema.Struct({
   availableCount: NonNegativeInt,
   nextExpiresAt: Schema.optional(IsoDateTime),
@@ -40,6 +47,7 @@ export const ServerProviderResetCredits = Schema.Struct({
   nextCreditId: Schema.optional(TrimmedNonEmptyString),
   /** Present when resets differ in what they refill; redeem one by its `creditId`. */
   options: Schema.optional(ForwardCompatibleArray(ServerProviderResetCreditOption)),
+  groups: Schema.optional(ForwardCompatibleArray(ServerProviderResetCreditGroup)),
 });
 export type ServerProviderResetCredits = typeof ServerProviderResetCredits.Type;
 

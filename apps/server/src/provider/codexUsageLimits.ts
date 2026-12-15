@@ -101,15 +101,37 @@ function codexResetCreditsToContract(
   summary: CodexResetCreditsSummary | null | undefined,
 ): ServerProviderResetCredits | undefined {
   if (!summary) return undefined;
-  const expiries = (summary.credits ?? [])
-    .filter((credit) => credit.status === "available")
+  const available = (summary.credits ?? []).filter((credit) => credit.status === "available");
+  const count = Math.max(0, summary.availableCount);
+  const byExpiry = new Map<string | undefined, number>();
+  for (const credit of available) {
+    const expiresAt =
+      typeof credit.expiresAt === "number" ? isoFromEpochSeconds(credit.expiresAt) : undefined;
+    byExpiry.set(expiresAt, (byExpiry.get(expiresAt) ?? 0) + 1);
+  }
+  const groups =
+    available.length === count
+      ? [...byExpiry]
+          .sort(([left], [right]) => {
+            if (left === right) return 0;
+            if (left === undefined) return 1;
+            if (right === undefined) return -1;
+            return Date.parse(left) - Date.parse(right);
+          })
+          .map(([expiresAt, availableCount]) => ({
+            availableCount,
+            ...(expiresAt ? { expiresAt } : {}),
+          }))
+      : [];
+  const expiries = available
     .map((credit) => credit.expiresAt)
-    .filter((value): value is number => typeof value === "number");
+    .filter((value): value is number => typeof value === "number" && Number.isFinite(value));
   const nextExpiresAt =
     expiries.length > 0 ? isoFromEpochSeconds(Math.min(...expiries)) : undefined;
   return {
-    availableCount: Math.max(0, summary.availableCount),
+    availableCount: count,
     ...(nextExpiresAt ? { nextExpiresAt } : {}),
+    ...(groups.length > 0 ? { groups } : {}),
   };
 }
 

@@ -5130,6 +5130,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Thread ${command.threadId} is already archived.`,
       });
     }
+    if (command.type === "thread.archive") {
+      const records = yield* projectionStore
+        .getThreadRecords(command.threadId, ["runs"])
+        .pipe(mapDispatchError(command));
+      if (
+        records.runs.some(
+          (run) => run.status === "starting" || run.status === "running" || run.status === "waiting",
+        )
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: `Thread ${command.threadId} is still running. Stop it before archiving.`,
+        });
+      }
+    }
     const archive =
       command.type === "thread.archive"
         ? yield* loadProjectionForCommand(

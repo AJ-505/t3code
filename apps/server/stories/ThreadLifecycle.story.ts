@@ -248,7 +248,10 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
       Story.emit(Provider.turnCompleted(parent)),
 
       Story.when(Thread.archive(parent)),
-      Story.rejected("OrchestratorDispatchError", /has running delegated tasks/),
+      Story.rejected(
+        "OrchestratorThreadArchiveBlockedError",
+        /can't be archived while its delegated tasks are still working/,
+      ),
       Story.projection(parent, (p) => {
         assert.isNull(p.thread.archivedAt);
       }),

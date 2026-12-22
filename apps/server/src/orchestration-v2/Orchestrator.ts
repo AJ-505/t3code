@@ -25,6 +25,7 @@ import {
   legacyThreadPullRequestKey,
 } from "../sourceControl/threadPullRequests.ts";
 import {
+  ORCHESTRATION_V2_ARCHIVE_REFUSED_CODE,
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   type ChatAttachment,
   CommandId,
@@ -352,6 +353,23 @@ export class OrchestratorSubagentThreadReadOnlyError extends Schema.TaggedError<
   }
 }
 
+export class OrchestratorThreadArchiveBlockedError extends Schema.TaggedError<OrchestratorThreadArchiveBlockedError>()(
+  "OrchestratorThreadArchiveBlockedError",
+  {
+    commandId: CommandId,
+    threadId: ThreadId,
+    otherThreadTitle: Schema.NullOr(Schema.String),
+    blockedBy: Schema.Literals(["turn", "delegated-tasks"]),
+  },
+) {
+  override get message(): string {
+    const subject = this.otherThreadTitle === null ? "This thread" : `"${this.otherThreadTitle}"`;
+    return this.blockedBy === "turn"
+      ? `${subject} can't be archived while it's still working. Stop it first.`
+      : `${subject} can't be archived while its delegated tasks are still working. Wait for them or cancel them first.`;
+  }
+}
+
 /** The thread is moving, or has moved, to a linked environment and takes no new turns here. */
 export class OrchestratorThreadMovedError extends Schema.TaggedError<OrchestratorThreadMovedError>()(
   "OrchestratorThreadMovedError",
@@ -466,6 +484,7 @@ export const OrchestratorV2Error = Schema.Union([
   OrchestratorCommandPreviouslyRejectedError,
   OrchestratorCommandIdConflictError,
   OrchestratorSubagentThreadReadOnlyError,
+  OrchestratorThreadArchiveBlockedError,
   OrchestratorThreadMovedError,
   OrchestratorThreadAboveModeLimitError,
   OrchestratorProviderSelectionBusyError,
@@ -477,9 +496,13 @@ export type OrchestratorV2Error = typeof OrchestratorV2Error.Type;
 type RunInterruptCommand = Extract<OrchestrationV2Command, { readonly type: "run.interrupt" }> & {
   readonly allowAlreadySettled?: true;
 };
-type DispatchCommand =
-  | Exclude<OrchestrationV2ServerCommand, { readonly type: "run.interrupt" }>
-  | RunInterruptCommand;
+type ArchiveCommand = Extract<OrchestrationV2Command, { readonly type: "thread.archive" }> & {
+  readonly requestedByThreadId?: ThreadId;
+};
+export type DispatchCommand =
+  | Exclude<OrchestrationV2ServerCommand, { readonly type: "run.interrupt" | "thread.archive" }>
+  | RunInterruptCommand
+  | ArchiveCommand;
 
 export interface OrchestratorV2DispatchResult {
   readonly sequence: number;
@@ -1002,6 +1025,10 @@ function mayStartSubagentFollowup(
 /** Waiting runs only drain post-terminal output; their agent turn is over and still needs a wake. */
 function isLiveRun(run: OrchestrationV2Run): boolean {
   return run.status === "preparing" || run.status === "starting" || run.status === "running";
+}
+
+function hasStartedTurn(run: OrchestrationV2Run): boolean {
+  return run.status === "starting" || run.status === "running";
 }
 
 function hasLiveRun(projection: Pick<OrchestrationV2ThreadProjection, "runs">): boolean {
@@ -4947,7 +4974,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   const dispatchThreadMutation = Effect.fn("orchestrationV2.dispatch.threadMutation")(function* (
     command: Extract<
-      OrchestrationV2ServerCommand,
+      DispatchCommand,
       {
         readonly type:
           | "thread.archive"
@@ -5127,7 +5154,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
-        cause: `Thread ${command.threadId} is already archived.`,
+        cause: "This thread is already archived.",
       });
     }
     const archive =
@@ -5144,19 +5171,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             },
           )
         : undefined;
-    if (archive && hasRunningDelegatedTasks(archive.subagents)) {
+    const archiveBlocker =
+      archive && hasRunningDelegatedTasks(archive.subagents)
+        ? "delegated-tasks"
+        : archive?.runs.some(hasStartedTurn)
+          ? "turn"
+          : null;
+    if (command.type === "thread.archive" && archiveBlocker !== null) {
       if (origin === "side-chat") return;
-      return yield* new OrchestratorDispatchError({
+      const { requestedByThreadId = command.threadId } = command;
+      return yield* new OrchestratorThreadArchiveBlockedError({
         commandId: command.commandId,
-        commandType: command.type,
-        cause: `Thread ${command.threadId} has running delegated tasks. Wait for them or cancel them before archiving.`,
+        threadId: command.threadId,
+        otherThreadTitle: requestedByThreadId === command.threadId ? null : thread.title,
+        blockedBy: archiveBlocker,
       });
     }
     if (command.type === "thread.unarchive" && thread.archivedAt === null) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
-        cause: `Thread ${command.threadId} is not archived.`,
+        cause: "This thread is not archived.",
       });
     }
     if (
@@ -5493,7 +5528,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.expectedWorktreePath === undefined &&
         command.continuation === undefined &&
         (yield* loadProjectionForCommand(command, ["runs"], { turnItemTypes: [] })).runs.some(
-          (run) => run.status === "starting" || run.status === "running",
+          hasStartedTurn,
         )
       ) {
         return yield* new OrchestratorDispatchError({
@@ -18843,6 +18878,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           if (
             cause._tag === "OrchestratorThreadAboveModeLimitError" ||
             cause._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
+            cause._tag === "OrchestratorThreadArchiveBlockedError" ||
             cause._tag === "OrchestratorSteerBlockedByQuestionError"
           ) {
             return yield* cause;
@@ -19120,6 +19156,75 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
 
+  const showArchiveOutcome = Effect.fn("Orchestrator.showArchiveOutcome")(function* (
+    command: ArchiveCommand,
+    refusal: string | null,
+  ) {
+    const threadId = command.requestedByThreadId;
+    if (threadId === undefined) return;
+    const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"]);
+    const run = runs.findLast(isActiveRun);
+    if (run === undefined) return;
+    const id = idAllocator.derive.runSignalTurnItem({
+      runId: run.id,
+      signal: `archive-refused:${command.threadId}`,
+    });
+    const shown = yield* projectionStore.getTurnItem({ threadId, itemId: id });
+    if (refusal === null && shown?.status !== "failed") return;
+    const now = yield* DateTime.now;
+    yield* writeSystemEvents([
+      {
+        type: "turn-item.updated",
+        threadId,
+        runId: run.id,
+        providerInstanceId: run.providerInstanceId,
+        occurredAt: now,
+        payload: {
+          id,
+          threadId,
+          runId: run.id,
+          nodeId: null,
+          providerThreadId: run.providerThreadId,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: shown?.ordinal ?? 0,
+          type: "error",
+          status: refusal === null ? "cancelled" : "failed",
+          title: "Thread not archived",
+          failure: {
+            class: "validation_error",
+            message: refusal ?? "The thread was archived.",
+            code: ORCHESTRATION_V2_ARCHIVE_REFUSED_CODE,
+            retryable: true,
+          },
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+        },
+      },
+    ]);
+  });
+
+  const showingArchiveOutcome = <A>(
+    command: ArchiveCommand,
+    archive: Effect.Effect<A, OrchestratorV2Error>,
+  ) => {
+    const show = (refusal: string | null) =>
+      showArchiveOutcome(command, refusal).pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("could not show the archive outcome", {
+            threadId: command.requestedByThreadId,
+            cause,
+          }),
+        ),
+      );
+    return archive.pipe(
+      Effect.tap(() => show(null)),
+      Effect.tapErrorTag("OrchestratorThreadArchiveBlockedError", (error) => show(error.message)),
+    );
+  };
+
   // dispatchCommandWithReceipt owns the dispatch span; this wrapper selects the thread locks.
   const dispatchWithReceipt = Effect.fnUntraced(function* (command: DispatchCommand) {
     // The latest stable run is the one with a checkpoint. Wait for a just-completed run's capture,
@@ -19185,8 +19290,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ),
         ),
       );
-      return yield* command.type === "thread.delete"
-        ? threadDispatch.withDeletionLock(cascade)
+      if (command.type === "thread.delete") return yield* threadDispatch.withDeletionLock(cascade);
+      return yield* command.type === "thread.archive"
+        ? showingArchiveOutcome(command, cascade)
         : cascade;
     }
     // Taken before the lineage read, so a message whose read yields keeps its

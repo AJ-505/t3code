@@ -1,4 +1,5 @@
 import {
+  ORCHESTRATION_V2_ARCHIVE_REFUSED_CODE,
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
@@ -17,6 +18,10 @@ export function turnItemIsWorkspacePreparation(item: OrchestrationV2TurnItem): b
         (item.type === "error" &&
           item.failure.code === ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE)))
   );
+}
+
+export function turnItemIsArchiveRefusal(item: OrchestrationV2TurnItem): boolean {
+  return item.type === "error" && item.failure.code === ORCHESTRATION_V2_ARCHIVE_REFUSED_CODE;
 }
 
 /** A reply the provider withdrew after a retry replaced it; it has nothing to show. */

@@ -8950,7 +8950,7 @@
   "2154e532c4f5d9e7": "Iniciando a triagem…",
   "73a5d7d37a9886ae": "Ações de thread indisponíveis",
   "26510fdbb3f18bcb": "Esta thread ainda não foi carregada.",
-  "bc7f37aa902e403d": "Não é possível arquivar enquanto o provedor está ativo.",
+  "215543982992a3d2": "Não é possível arquivar esta thread enquanto ela ainda está trabalhando. Pare-a primeiro.",
   "00fd39155f15d018": "O servidor deste ambiente ainda não permite concluir threads. Atualize o servidor para usar Concluir.",
   "2fe165f267edbf80": "O servidor deste ambiente ainda não permite adiar threads. Atualize o servidor para usar Adiar.",
   "57496b93966ad0f7": "Esta thread está aguardando você. Responda à solicitação pendente antes de adiá-la.",

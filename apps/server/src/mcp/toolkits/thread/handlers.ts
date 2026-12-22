@@ -513,8 +513,15 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           .settleThread({ ...common, byOwnAgent: caller?.id === projection.thread.id })
           .pipe(Effect.mapError(dispatchFailure));
       }
-      let command: OrchestrationV2Command;
+      let command: Parameters<typeof threads.dispatch>[0];
       switch (input.action) {
+        case "archive":
+          command = {
+            ...common,
+            type: "thread.archive",
+            ...(caller === undefined ? {} : { requestedByThreadId: caller.id }),
+          };
+          break;
         case "snooze":
           command = {
             ...common,

@@ -37,6 +37,7 @@ import * as Tracer from "effect/Tracer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 import * as Quiescence from "@t3tools/shared/Quiescence";
+import { dispatchFailure } from "../mcp/threadAccess.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapter.ts";
@@ -48,6 +49,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { deriveThreadRuntime } from "../../../../packages/client-runtime/src/state/threadExecution.ts";
 
 declare module "node:sqlite" {
   interface StatementSync {
@@ -3400,4 +3402,145 @@ it.effect(
       assert.deepEqual(warnings, []);
     }).pipe(Effect.provide(layer));
   },
+);
+
+it.effect.each([
+  { busy: "parent", status: "starting", parent: false, sideChat: false },
+  { busy: "parent", status: "running", parent: false, sideChat: false },
+  { busy: "parent", status: "waiting", parent: true, sideChat: true },
+  { busy: "parent", status: "completed", parent: true, sideChat: true },
+  { busy: "sideChat", status: "running", parent: true, sideChat: false },
+] as const)("archives around a $status run on the $busy", ({ busy, status, ...archived }) =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const threads = { parent: ThreadId.make("mcp:parent"), sideChat: ThreadId.make("side-chat") };
+    const origin = { createdBy: "user", creationSource: "web" } as const;
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create"),
+      threadId: threads.parent,
+      projectId: ProjectId.make("project"),
+      title: "Parent",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      ...origin,
+    });
+    yield* orchestrator.dispatch({
+      type: "thread.fork",
+      commandId: CommandId.make("fork"),
+      sourceThreadId: threads.parent,
+      targetThreadId: threads.sideChat,
+      sourcePoint: { type: "latest_stable" },
+      sideChat: true,
+      ...origin,
+    });
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("send"),
+      threadId: threads[busy],
+      messageId: MessageId.make("message"),
+      text: "Work",
+      attachments: [],
+      dispatchMode: { type: "defer_start" },
+      ...origin,
+    });
+    yield* sql`UPDATE orchestration_v2_projection_runs
+      SET status = ${status}, payload_json = json_set(payload_json, '$.status', ${status})`;
+    const result = yield* orchestrator
+      .dispatch({
+        type: "thread.archive",
+        commandId: CommandId.make("archive"),
+        threadId: threads.parent,
+      })
+      .pipe(Effect.result);
+    if (Result.isFailure(result))
+      assert.equal(
+        result.failure.message,
+        "This thread can't be archived while it's still working. Stop it first.",
+      );
+    for (const name of ["parent", "sideChat"] as const)
+      assert.equal(
+        (yield* projections.getThread(threads[name])).archivedAt !== null,
+        archived[name],
+      );
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.each([
+  { asked: "mcp:agent", refusal: "This thread can't be archived while it's still working." },
+  { asked: "mcp:other", refusal: "\"Login page\" can't be archived while it's still working." },
+])("shows a refused archive of $asked as the error of the thread that asked", (scenario) =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const sql = yield* SqlClient.SqlClient;
+    const agent = ThreadId.make("mcp:agent");
+    const other = ThreadId.make("mcp:other");
+    const asked = ThreadId.make(scenario.asked);
+    const origin = { createdBy: "user", creationSource: "web" } as const;
+    for (const [threadId, title] of [
+      [agent, "Release notes"],
+      [other, "Login page"],
+    ] as const) {
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`create:${threadId}`),
+        threadId,
+        projectId: ProjectId.make("project"),
+        title,
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        ...origin,
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`send:${threadId}`),
+        threadId,
+        messageId: MessageId.make(`message:${threadId}`),
+        text: "Work",
+        attachments: [],
+        dispatchMode: { type: "defer_start" },
+        ...origin,
+      });
+    }
+    const setRunStatus = (threadId: ThreadId, status: string) =>
+      sql`UPDATE orchestration_v2_projection_runs
+        SET status = ${status}, payload_json = json_set(payload_json, '$.status', ${status})
+        WHERE thread_id = ${threadId}`;
+    yield* setRunStatus(agent, "running");
+    yield* setRunStatus(other, "running");
+    const archive = (commandId: string) =>
+      orchestrator
+        .dispatch({
+          type: "thread.archive",
+          commandId: CommandId.make(commandId),
+          threadId: asked,
+          requestedByThreadId: agent,
+        })
+        .pipe(Effect.result);
+    const shownError = (threadId: ThreadId) =>
+      orchestrator
+        .getThreadProjection(threadId)
+        .pipe(Effect.map((projection) => deriveThreadRuntime(projection)?.lastError ?? null));
+
+    const refused = yield* archive("archive");
+    assert.isTrue(Result.isFailure(refused));
+    const toAgent = Result.isFailure(refused) ? dispatchFailure(refused.failure).message : "";
+    assert.equal(toAgent, `${scenario.refusal} Stop it first.`);
+    assert.notMatch(toAgent, /mcp:|command|run:/);
+    assert.equal(yield* shownError(agent), toAgent);
+    assert.isNull(yield* shownError(other));
+
+    if (asked === agent) return;
+    yield* setRunStatus(other, "completed");
+    assert.isTrue(Result.isSuccess(yield* archive("archive")));
+    assert.isNull(yield* shownError(agent));
+  }).pipe(Effect.provide(layerTest)),
 );

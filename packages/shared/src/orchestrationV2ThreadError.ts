@@ -1,7 +1,8 @@
-import type {
-  OrchestrationV2ProviderFailure,
-  OrchestrationV2Run,
-  OrchestrationV2TurnItem,
+import {
+  ORCHESTRATION_V2_ARCHIVE_REFUSED_CODE,
+  type OrchestrationV2ProviderFailure,
+  type OrchestrationV2Run,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
@@ -23,13 +24,33 @@ export function latestRootProviderFailureItem(
   turnItems: ReadonlyArray<FailureScanTurnItem>,
 ): ErrorTurnItem | null {
   if (run?.status !== "failed") return null;
+  return latestFailedItem(run, turnItems, (item) => item.nodeId === run.rootNodeId);
+}
+
+export function latestArchiveRefusalItem(
+  run: OrchestrationV2Run | null,
+  turnItems: ReadonlyArray<FailureScanTurnItem>,
+): ErrorTurnItem | null {
+  if (run === null) return null;
+  return latestFailedItem(
+    run,
+    turnItems,
+    (item) => item.failure.code === ORCHESTRATION_V2_ARCHIVE_REFUSED_CODE,
+  );
+}
+
+function latestFailedItem(
+  run: OrchestrationV2Run,
+  turnItems: ReadonlyArray<FailureScanTurnItem>,
+  matches: (item: ErrorTurnItem) => boolean,
+): ErrorTurnItem | null {
   let latest: ErrorTurnItem | null = null;
   for (const item of turnItems) {
     if (
       item.type !== "error" ||
       item.status !== "failed" ||
       item.runId !== run.id ||
-      item.nodeId !== run.rootNodeId
+      !matches(item)
     )
       continue;
     if (

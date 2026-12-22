@@ -89,7 +89,7 @@ export class ThreadArchiveBlockedError extends Schema.TaggedError<ThreadArchiveB
   }
 
   get i18nMessage(): MarkedText {
-    return [msg("Cannot archive while the provider is active.")];
+    return [msg("This thread can't be archived while it's still working. Stop it first.")];
   }
 }
 

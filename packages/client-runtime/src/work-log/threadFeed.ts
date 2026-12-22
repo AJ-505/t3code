@@ -7,6 +7,7 @@ import {
   type TurnFoldReplyEntry,
 } from "../turnFoldReplies.ts";
 import {
+  turnItemIsArchiveRefusal,
   turnItemIsWithdrawnReply,
   turnItemIsWorkspacePreparation,
 } from "../state/turnItemPresentation.ts";
@@ -3298,6 +3299,7 @@ export function buildThreadFeed(
     if (turnItemIsWorkspacePreparation(item) && !item.deferredWork && !row.workAnchorId) continue;
     if (item.type === "todo_list" || item.type === "checkpoint") continue;
     if (turnItemIsWithdrawnReply(item)) continue;
+    if (turnItemIsArchiveRefusal(item) && item.status === "cancelled") continue;
     if (
       item.type === "user_message" &&
       item.inputIntent === "queued_turn" &&

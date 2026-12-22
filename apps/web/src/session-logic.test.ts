@@ -1,5 +1,6 @@
 import {
   MessageId,
+  ORCHESTRATION_V2_ARCHIVE_REFUSED_CODE,
   RuntimeRequestId,
   CheckpointId,
   CheckpointRef,
@@ -538,6 +539,12 @@ describe("V2 session presentation", () => {
       output: "Workspace preparation completed.",
       exitCode: 0,
     } satisfies OrchestrationV2TurnItem;
+    const archiveRefusalItem = {
+      ...errorItem,
+      ...base("item-archive-refusal", 8),
+      status: "failed" as const,
+      failure: { ...errorItem.failure, code: ORCHESTRATION_V2_ARCHIVE_REFUSED_CODE },
+    } satisfies OrchestrationV2TurnItem;
     const visibleTurnItems: ReadonlyArray<OrchestrationV2ProjectedTurnItem> = [
       userItem,
       requestItem,
@@ -547,6 +554,7 @@ describe("V2 session presentation", () => {
       errorItem,
       threadCreatedItem,
       workspacePreparationItem,
+      archiveRefusalItem,
     ].map((item, position) => ({
       position,
       visibility: "local" as const,

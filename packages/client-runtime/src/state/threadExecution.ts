@@ -1,6 +1,7 @@
 import {
   latestExecutedRun,
   latestRootProviderFailure,
+  latestArchiveRefusalItem,
   latestRootProviderFailureItem,
   latestUnheldRun,
   threadErrorSummary,
@@ -538,7 +539,9 @@ export function deriveThreadStructureRuntime(
   if (latestRun === null && !backgroundWorkHoldsRun) return null;
   const activeRunId =
     latestMatchingRun(projection, (run) => INTERRUPTIBLE_RUN_STATUSES.has(run.status))?.id ?? null;
-  const failureItem = latestRootProviderFailureItem(latestRunProjection, projection.turnItems);
+  const failureItem =
+    latestRootProviderFailureItem(latestRunProjection, projection.turnItems) ??
+    latestArchiveRefusalItem(latestRunProjection, projection.turnItems);
   const sessionError = providerSession?.lastError ?? null;
   return {
     status: usageLimitedRun

@@ -1,4 +1,5 @@
 import {
+  ORCHESTRATION_V2_ARCHIVE_REFUSED_CODE,
   TurnItemId,
   NodeId,
   MessageId,
@@ -68,6 +69,47 @@ function run(id: string, ordinal: number, status: OrchestrationV2RunStatus) {
 }
 
 describe("thread execution presentation", () => {
+  it("shows a refused archive as the thread error until it is withdrawn or a new run starts", () => {
+    const working = run("working", 1, "running");
+    const message = "This thread can't be archived while it's still working. Stop it first.";
+    const refusal = {
+      id: TurnItemId.make("archive-refusal"),
+      threadId: v2Projection.thread.id,
+      runId: working.id,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      type: "error" as const,
+      status: "failed" as const,
+      title: "Thread not archived",
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+      failure: {
+        class: "validation_error" as const,
+        message,
+        code: ORCHESTRATION_V2_ARCHIVE_REFUSED_CODE,
+        retryable: null,
+      },
+    };
+    const runtime = (input: Partial<Parameters<typeof deriveThreadRuntime>[0]>) =>
+      deriveThreadRuntime({ ...v2Projection, runs: [working], turnItems: [refusal], ...input });
+    const shown = {
+      lastError: message,
+      lastErrorClass: "validation_error",
+      lastErrorSource: "archive-refusal@2026-07-28T10:00:00.000Z",
+    };
+    expect(runtime({})).toMatchObject(shown);
+    expect(runtime({ runs: [{ ...working, status: "completed", completedAt: now }] })).toMatchObject(
+      shown,
+    );
+    expect(runtime({ turnItems: [{ ...refusal, status: "cancelled" }] })?.lastError).toBeNull();
+    expect(runtime({ runs: [working, run("next", 2, "running")] })?.lastError).toBeNull();
+  });
+
   it("derives the current root failure without inheriting errors from children or previous runs", () => {
     const failed = { ...run("limited", 1, "failed"), rootNodeId: NodeId.make("root") };
     const item = {

@@ -8969,7 +8969,7 @@
   "2154e532c4f5d9e7": "Lancement du tri…",
   "73a5d7d37a9886ae": "Actions sur le fil indisponibles",
   "26510fdbb3f18bcb": "Ce fil n’est pas encore chargé.",
-  "bc7f37aa902e403d": "Impossible d’archiver tant que le fournisseur est actif.",
+  "215543982992a3d2": "Ce fil ne peut pas être archivé tant qu’il travaille encore. Arrêtez-le d’abord.",
   "00fd39155f15d018": "Le serveur de cet environnement ne permet pas encore de clore les fils. Mettez à jour le serveur pour utiliser Clore.",
   "2fe165f267edbf80": "Le serveur de cet environnement ne permet pas encore de reporter les fils. Mettez à jour le serveur pour utiliser Reporter.",
   "57496b93966ad0f7": "Ce fil attend votre réponse. Répondez à la demande en attente avant de le reporter.",

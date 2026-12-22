@@ -8866,7 +8866,7 @@
   "2154e532c4f5d9e7": "Startar felsökning…",
   "73a5d7d37a9886ae": "Trådåtgärder är inte tillgängliga",
   "26510fdbb3f18bcb": "Den här tråden har inte lästs in än.",
-  "bc7f37aa902e403d": "Kan inte arkivera medan leverantören är aktiv.",
+  "215543982992a3d2": "Tråden kan inte arkiveras medan den fortfarande arbetar. Stoppa den först.",
   "00fd39155f15d018": "Den här miljöns server stöder inte markering som klar än. Uppdatera servern för att använda Markera som klar.",
   "2fe165f267edbf80": "Den här miljöns server stöder inte snooze än. Uppdatera servern för att använda Snooza.",
   "57496b93966ad0f7": "Den här tråden väntar på dig. Svara på den väntande begäran innan du snoozar den.",

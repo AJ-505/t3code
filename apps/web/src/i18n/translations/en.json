@@ -8767,7 +8767,7 @@
   "2154e532c4f5d9e7": "Starting triage…",
   "73a5d7d37a9886ae": "Thread actions unavailable",
   "26510fdbb3f18bcb": "This thread has not loaded yet.",
-  "bc7f37aa902e403d": "Cannot archive while the provider is active.",
+  "215543982992a3d2": "This thread can't be archived while it's still working. Stop it first.",
   "00fd39155f15d018": "This environment's server does not support settling yet. Update the server to use Settle.",
   "2fe165f267edbf80": "This environment's server does not support snoozing yet. Update the server to use Snooze.",
   "57496b93966ad0f7": "This thread is waiting on you. Respond to the pending request before snoozing it.",

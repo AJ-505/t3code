@@ -103,9 +103,9 @@ describe("thread execution presentation", () => {
       lastErrorSource: "archive-refusal@2026-07-28T10:00:00.000Z",
     };
     expect(runtime({})).toMatchObject(shown);
-    expect(runtime({ runs: [{ ...working, status: "completed", completedAt: now }] })).toMatchObject(
-      shown,
-    );
+    expect(
+      runtime({ runs: [{ ...working, status: "completed", completedAt: now }] }),
+    ).toMatchObject(shown);
     expect(runtime({ turnItems: [{ ...refusal, status: "cancelled" }] })?.lastError).toBeNull();
     expect(runtime({ runs: [working, run("next", 2, "running")] })?.lastError).toBeNull();
   });

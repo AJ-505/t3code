@@ -3444,6 +3444,6 @@ it.effect("rejects archiving a thread whose run is still live", () =>
         threadId,
       })
       .pipe(Effect.flip);
-    assert.include(rejected.message, "still running");
+    assert.include(String(rejected.cause), "still running");
   }).pipe(Effect.provide(layerTest)),
 );

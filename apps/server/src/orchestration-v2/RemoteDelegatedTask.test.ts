@@ -191,6 +191,25 @@ const seedLiveThread = (name: string, delegatedFrom?: OrchestrationV2DelegatedFr
     return { threadId, runId, rootNodeId };
   });
 
+const completeRun = Effect.fn("test.completeRun")(function* (threadId: ThreadId) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const sink = yield* EventSink.EventSinkV2;
+  const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+  const now = yield* DateTime.now;
+  yield* sink.write({
+    events: [
+      {
+        id: EventId.make(`event:complete:${run.id}`),
+        type: "run.updated",
+        threadId,
+        runId: run.id,
+        occurredAt: now,
+        payload: { ...run, status: "completed", completedAt: now },
+      },
+    ],
+  });
+});
+
 const remoteChild = {
   environmentId: EnvironmentId.make("environment:box"),
   threadId: ThreadId.make("thread:on-the-box"),
@@ -232,6 +251,7 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
       assert.isTrue(index.find((entry) => entry.id === parent.threadId)?.hasRemoteTasks);
       assert.isFalse(index.find((entry) => entry.id === other.threadId)?.hasRemoteTasks);
       // Nothing here can cancel the task there, so it must not block archiving.
+      yield* completeRun(parent.threadId);
       yield* orchestrator.dispatch({
         type: "thread.archive",
         commandId: CommandId.make("command:archive:records"),
@@ -310,6 +330,7 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
       assert.equal(offered[0]?.threadId, parent.threadId);
 
       // The task has finished, but the parent has not acknowledged its result yet.
+      yield* completeRun(parent.threadId);
       yield* orchestrator.dispatch({
         type: "thread.archive",
         commandId: CommandId.make("command:archive:completes"),

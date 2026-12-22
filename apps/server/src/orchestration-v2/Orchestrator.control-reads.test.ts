@@ -3402,48 +3402,65 @@ it.effect(
   },
 );
 
-it.effect("rejects archiving a thread whose run is still live", () =>
+it.effect.each([
+  { busy: "parent", status: "starting", parent: false, sideChat: false },
+  { busy: "parent", status: "running", parent: false, sideChat: false },
+  { busy: "parent", status: "waiting", parent: true, sideChat: true },
+  { busy: "parent", status: "completed", parent: true, sideChat: true },
+  { busy: "sideChat", status: "running", parent: true, sideChat: false },
+] as const)("archives around a $status run on the $busy", ({ busy, status, ...archived }) =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const sql = yield* SqlClient.SqlClient;
-    const threadId = ThreadId.make("thread:archive-live-run");
+    const threads = { parent: ThreadId.make("parent"), sideChat: ThreadId.make("side-chat") };
+    const origin = { createdBy: "user", creationSource: "web" } as const;
     yield* orchestrator.dispatch({
       type: "thread.create",
-      commandId: CommandId.make("create-archive-live-run"),
-      threadId,
-      projectId: ProjectId.make("project:archive-live-run"),
-      title: "Archive live run",
+      commandId: CommandId.make("create"),
+      threadId: threads.parent,
+      projectId: ProjectId.make("project"),
+      title: "Parent",
       modelSelection,
       runtimeMode: "full-access",
       interactionMode: "default",
       branch: null,
       worktreePath: null,
-      createdBy: "user",
-      creationSource: "web",
+      ...origin,
+    });
+    yield* orchestrator.dispatch({
+      type: "thread.fork",
+      commandId: CommandId.make("fork"),
+      sourceThreadId: threads.parent,
+      targetThreadId: threads.sideChat,
+      sourcePoint: { type: "latest_stable" },
+      sideChat: true,
+      ...origin,
     });
     yield* orchestrator.dispatch({
       type: "message.dispatch",
-      commandId: CommandId.make("dispatch-archive-live-run"),
-      threadId,
-      messageId: MessageId.make("message:archive-live-run"),
+      commandId: CommandId.make("send"),
+      threadId: threads[busy],
+      messageId: MessageId.make("message"),
       text: "Work",
       attachments: [],
       dispatchMode: { type: "defer_start" },
-      createdBy: "agent",
-      creationSource: "mcp",
+      ...origin,
     });
-    const run = (yield* projections.getThreadRecords(threadId, ["runs"])).runs.at(-1)!;
     yield* sql`UPDATE orchestration_v2_projection_runs
-      SET status = 'running', payload_json = json_set(payload_json, '$.status', 'running')
-      WHERE run_id = ${run.id}`;
-    const rejected = yield* orchestrator
+      SET status = ${status}, payload_json = json_set(payload_json, '$.status', ${status})`;
+    const result = yield* orchestrator
       .dispatch({
         type: "thread.archive",
-        commandId: CommandId.make("archive-live-run"),
-        threadId,
+        commandId: CommandId.make("archive"),
+        threadId: threads.parent,
       })
-      .pipe(Effect.flip);
-    assert.include(String(rejected.cause), "still running");
+      .pipe(Effect.result);
+    if (Result.isFailure(result)) assert.include(String(result.failure.cause), "still running");
+    for (const name of ["parent", "sideChat"] as const)
+      assert.equal(
+        (yield* projections.getThread(threads[name])).archivedAt !== null,
+        archived[name],
+      );
   }).pipe(Effect.provide(layerTest)),
 );

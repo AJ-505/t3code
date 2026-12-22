@@ -1004,6 +1004,10 @@ function isLiveRun(run: OrchestrationV2Run): boolean {
   return run.status === "preparing" || run.status === "starting" || run.status === "running";
 }
 
+function hasStartedTurn(run: OrchestrationV2Run): boolean {
+  return run.status === "starting" || run.status === "running";
+}
+
 function hasLiveRun(projection: Pick<OrchestrationV2ThreadProjection, "runs">): boolean {
   return projection.runs.some(isLiveRun);
 }
@@ -5130,22 +5134,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Thread ${command.threadId} is already archived.`,
       });
     }
-    if (command.type === "thread.archive") {
-      const records = yield* projectionStore
-        .getThreadRecords(command.threadId, ["runs"])
-        .pipe(mapDispatchError(command));
-      if (
-        records.runs.some(
-          (run) => run.status === "starting" || run.status === "running" || run.status === "waiting",
-        )
-      ) {
-        return yield* new OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
-          cause: `Thread ${command.threadId} is still running. Stop it before archiving.`,
-        });
-      }
-    }
     const archive =
       command.type === "thread.archive"
         ? yield* loadProjectionForCommand(
@@ -5160,12 +5148,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             },
           )
         : undefined;
-    if (archive && hasRunningDelegatedTasks(archive.subagents)) {
+    const archiveBlocker =
+      archive && hasRunningDelegatedTasks(archive.subagents)
+        ? "has running delegated tasks. Wait for them or cancel them before archiving."
+        : archive?.runs.some(hasStartedTurn)
+          ? "is still running. Stop it before archiving."
+          : null;
+    if (archiveBlocker !== null) {
       if (origin === "side-chat") return;
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
-        cause: `Thread ${command.threadId} has running delegated tasks. Wait for them or cancel them before archiving.`,
+        cause: `Thread ${command.threadId} ${archiveBlocker}`,
       });
     }
     if (command.type === "thread.unarchive" && thread.archivedAt === null) {
@@ -5509,7 +5503,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.expectedWorktreePath === undefined &&
         command.continuation === undefined &&
         (yield* loadProjectionForCommand(command, ["runs"], { turnItemTypes: [] })).runs.some(
-          (run) => run.status === "starting" || run.status === "running",
+          hasStartedTurn,
         )
       ) {
         return yield* new OrchestratorDispatchError({
